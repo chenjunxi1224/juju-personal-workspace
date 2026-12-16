@@ -1,5 +1,5 @@
 /* JuJu Personal Workspace Service Worker：离线可用 */
-const CACHE = 'juju-v1';
+const CACHE = 'juju-v2';
 const FILES = ['./', './index.html', './style.css', './app.js', './juju-api.js', './manifest.json',
   './icon-180.png', './icon-192.png', './icon-512.png'];
 

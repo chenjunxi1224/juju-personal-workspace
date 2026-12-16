@@ -839,8 +839,10 @@ async function pageData() {
     <div class="row">
       <button class="primary" onclick="doBackup()">立即备份</button>
       <a class="btn" href="/api/data/export" download>导出 JSON</a>
+      <button onclick="document.getElementById('import-file').click()">导入 JSON</button>
       <button onclick="doCheck()">数据完整性检查</button>
     </div>
+    <input type="file" id="import-file" accept=".json,application/json" style="display:none" onchange="importJSON(event)">
     <div id="check-result" style="margin-top:10px"></div>
     <div class="section-title">备份文件（恢复前会自动再备份当前数据，可放心操作）</div>
     ${backups.items.length ? backups.items.map(b => `
@@ -853,9 +855,11 @@ async function pageData() {
   </div>
   <div class="card"><h3>说明</h3>
     <div class="muted small">
-      · 所有记录保存在<strong>当前设备的浏览器</strong>（IndexedDB），关闭再开仍在；清除浏览器数据会删除记录，请定期备份<br>
+      · 所有记录保存在<strong>当前设备的浏览器</strong>（IndexedDB），关闭再开仍在；清除浏览器数据或换手机会删除记录，请定期导出 JSON 备份<br>
       · 手机与电脑各自独立存储，不自动互相同步<br>
-      · 建议每周导出 JSON 备份一次；恢复前会先校验并自动保护当前数据
+      · 换手机流程：旧设备「导出 JSON」→ 把文件传到新设备 → 新设备打开本 App「导入 JSON」，数据即完整迁移<br>
+      · 「立即备份」只存在当前浏览器内，清数据会一起丢失；跨设备/防丢失请用「导出 JSON」<br>
+      · 导入/恢复前会先校验并自动把当前数据另存一份，可放心操作
     </div>
   </div>`;
 }
@@ -878,6 +882,30 @@ async function restoreBackup(file) {
   const r = await api('/data/restore', { method: 'POST', body: { file, confirm: true } });
   toast('已恢复，原数据已另存为 ' + r.pre_restore_backup);
   goTab('home');
+}
+function importJSON(evt) {
+  const input = evt.target;
+  const file = input.files && input.files[0];
+  input.value = ''; // 重置以便可重复选同一文件
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const content = reader.result;
+    try {
+      const prev = await api('/data/import', { method: 'POST', body: { content, preview: true } });
+      const gen = prev.generated_at ? `\n备份时间：${prev.generated_at}` : '';
+      const ok = await confirmDlg(
+        `导入文件「${file.name}」？${gen}\n\n完整性：${prev.integrity}\n包含：任务 ${prev.counts.tasks} 条、每日记录 ${prev.counts.daily_records} 条、学习记录 ${prev.counts.learning_logs} 条、项目 ${prev.counts.projects} 条等。\n\n这将覆盖当前设备的数据（当前数据会先自动另存一份保护），确认继续吗？`);
+      if (!ok) return;
+      const r = await api('/data/import', { method: 'POST', body: { content, confirm: true } });
+      toast('已导入 ' + prev.counts.tasks + ' 条任务等数据，原数据已另存为 ' + r.pre_import_backup);
+      goTab('home');
+    } catch (e) {
+      toast('导入失败：' + (e.message || '未知错误'));
+    }
+  };
+  reader.onerror = () => toast('读取文件失败');
+  reader.readAsText(file, 'utf-8');
 }
 async function toggleLan(v) {
   await api('/settings', { method: 'POST', body: { allow_lan: v } });

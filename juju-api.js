@@ -297,6 +297,31 @@
     return { integrity: 'ok', issues, checked_at: nowISO() };
   }
 
+  // ---------- 导入：解析 / 校验 / 应用 ----------
+  function parseBackupText(content) {
+    if (!content || typeof content !== 'string') err(400, '文件内容为空');
+    let parsed;
+    try { parsed = JSON.parse(content); } catch (e) { err(400, 'JSON 格式无效：' + e.message); }
+    const data = parsed && (parsed.data || parsed);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) err(400, '不是有效的数据备份文件');
+    const known = TABLES.filter(t => Array.isArray(data[t]));
+    if (!known.length) err(400, '未找到可识别的数据表，请选择由本应用导出的 JSON 备份');
+    const incoming = emptyDB();
+    TABLES.forEach(t => { if (Array.isArray(data[t])) incoming[t] = deepClone(data[t]); });
+    if (data._seq && typeof data._seq === 'object' && !Array.isArray(data._seq)) incoming._seq = deepClone(data._seq);
+    return { incoming, generated_at: parsed.generated_at || null };
+  }
+  function applyIncoming(s, incoming) {
+    // 原地替换 s：__localApi 在 handler 之后会 save(s)，必须改写同一引用才会生效
+    TABLES.forEach(t => { s[t] = deepClone(incoming[t] || []); });
+    s._seq = deepClone(incoming._seq || {});
+  }
+  function backupCounts(b) {
+    const counts = {};
+    TABLES.forEach(t => counts[t] = (b[t] || []).length);
+    return counts;
+  }
+
   // ---------- 路由 ----------
   const routes = [];
   function route(method, pattern, fn) { routes.push({ method, re: new RegExp('^' + pattern + '$'), fn }); }
@@ -641,15 +666,22 @@
   route('POST', '/api/data/restore', async (s, q, b) => {
     const bk = getBackups().find(x => x.file === b.file);
     if (!bk) err(400, '备份文件不存在');
-    if (b.preview) return backupOverview(bk);
+    const { incoming } = parseBackupText(bk.content);
+    const check = dataCheck(incoming);
+    if (b.preview) return { integrity: check.issues.length ? '有问题：' + check.issues.join('；') : 'json-ok', counts: backupCounts(incoming) };
     if (!b.confirm) err(400, '缺少确认标记，请先预览再确认');
     backupNow(s, 'pre-restore');
-    const parsed = JSON.parse(bk.content);
-    const incoming = parsed.data || parsed;
-    const fresh = emptyDB();
-    TABLES.forEach(t => { if (Array.isArray(incoming[t])) fresh[t] = deepClone(incoming[t]); });
-    await save(fresh);
-    return { ok: true, pre_restore_backup: 'pre-restore（自动保护）', after_check: dataCheck(fresh) };
+    applyIncoming(s, incoming);
+    return { ok: true, pre_restore_backup: 'pre-restore（自动保护）', after_check: check };
+  });
+  route('POST', '/api/data/import', async (s, q, b) => {
+    const { incoming, generated_at } = parseBackupText(b.content);
+    const check = dataCheck(incoming);
+    if (b.preview) return { integrity: check.issues.length ? '有问题：' + check.issues.join('；') : 'json-ok', counts: backupCounts(incoming), generated_at };
+    if (!b.confirm) err(400, '缺少确认标记，请先预览再确认');
+    backupNow(s, 'pre-import');
+    applyIncoming(s, incoming);
+    return { ok: true, pre_import_backup: 'pre-import（自动保护）', after_check: check };
   });
   route('POST', '/api/data/check', async s => dataCheck(s));
 
